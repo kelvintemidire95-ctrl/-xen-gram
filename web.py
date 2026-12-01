@@ -137,7 +137,7 @@ def check_membership(user_id, chat_ref, fresh=False):
 def force_join_channels():
     """All mandatory channels (ALL must be joined)."""
     raw = SETTINGS.get("force_join_channels",
-                       "@TGCRYPTOUPDATEZ,@CROWNOFFICIALS1,@TGCRYPTOUPDATEZZ")
+                       "@TGCRYPTOUPDATEZ,@TGKYROUPDATES,@TGCRYPTOUPDATEZZ")
     out, seen = [], set()
     for part in re.split(r"[,\s]+", raw or ""):
         part = part.strip().replace("https://t.me/", "").replace("http://t.me/", "")
