@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: xen-gram
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: python bot.py
+    healthCheckPath: /
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: BOT_USERNAME
+        sync: false
+      - key: WEBAPP_URL
+        value: https://xen-gram.onrender.com
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: 10000
+      - key: ADMIN_IDS
+        value: "8243824380"
+      - key: PAYOUT_CHANNEL
+        value: "@TGCRYPTOUPDATEZ"
+      - key: DB_PATH
+        value: /var/data/xen_gram.db
+    disk:
+      name: xen-gram-data
+      mountPath: /var/data
+      sizeGB: 1
