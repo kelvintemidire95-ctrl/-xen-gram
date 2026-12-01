@@ -111,7 +111,7 @@ DEFAULTS = {
     "force_join_channel": os.environ.get("FORCE_JOIN_CHANNEL", "@TGCRYPTOUPDATEZ"),
     "force_join_channels": os.environ.get(
         "FORCE_JOIN_CHANNELS",
-        "@TGCRYPTOUPDATEZ,@CROWNOFFICIALS1,@TGCRYPTOUPDATEZZ"),
+        "@TGCRYPTOUPDATEZ,@TGKYROUPDATES,@TGCRYPTOUPDATEZZ"),
     "payout_channel": os.environ.get("PAYOUT_CHANNEL", "@TGCRYPTOUPDATEZ"),
     "support_username": os.environ.get("SUPPORT_USERNAME", "@TGCRYPTOUPDATEZZ"),
     "promote_contact": os.environ.get("PROMOTE_CONTACT", "@flashdevi"),
