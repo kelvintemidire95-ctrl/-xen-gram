@@ -1,9 +1,10 @@
 """
 XEN GRAM — bot.py
 Single startup entrypoint. Runs:
-  1. Flask web server (Mini App + API)
-  2. Telegram bot
-  3. Background jobs
+  1. The Flask web server (Mini App + API) in a daemon thread
+  2. The Telegram bot (launcher + notifications) in the main loop
+  3. Background jobs (membership monitoring, notification delivery,
+     task/bonus expiry, withdrawal housekeeping)
 
 Start with: python bot.py
 """
@@ -42,15 +43,11 @@ ADMIN_IDS = {
 
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "10188"))
-
-START_IMAGE_PATH = os.environ.get(
-    "START_IMAGE_PATH",
-    "start.jpg"
-)
+START_IMAGE_PATH = os.environ.get("START_IMAGE_PATH", "start.jpg")
 
 if not BOT_TOKEN:
     raise SystemExit(
-        "BOT_TOKEN is not configured. Set it in environment variables."
+        "BOT_TOKEN is not configured. Set it in the environment or a .env file."
     )
 
 from telegram import (
@@ -69,35 +66,30 @@ from telegram.ext import (
 from web import app as flask_app
 
 
-# =========================================================
-# FLASK SERVER
-# =========================================================
+# ---------------------------------------------------------------------------
+# FLASK WEB SERVER
+# ---------------------------------------------------------------------------
 
 def run_flask():
-    log.info(
-        "Starting XEN GRAM web server on %s:%s",
-        HOST,
-        PORT
-    )
+    log.info("Starting XEN GRAM web server on %s:%s", HOST, PORT)
 
     flask_app.run(
         host=HOST,
         port=PORT,
         debug=False,
         use_reloader=False,
-        threaded=True
+        threaded=True,
     )
 
 
-# =========================================================
-# START COMMAND
-# =========================================================
+# ---------------------------------------------------------------------------
+# /START COMMAND
+# ---------------------------------------------------------------------------
 
 async def cmd_start(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE
 ):
-
     try:
         tg_user = update.effective_user
 
@@ -111,7 +103,7 @@ async def cmd_start(
             "last_name": tg_user.last_name,
         })
 
-        # REFERRAL REGISTRATION
+        # REFERRAL
         payload = " ".join(context.args or [])
 
         match = re.fullmatch(
@@ -126,22 +118,20 @@ async def cmd_start(
                 created
             )
 
-        # BANNED USER CHECK
         if user.get("status") == "banned":
             await update.message.reply_text(
                 "Your XEN GRAM account is banned."
             )
             return
 
-        # START BUTTONS
+        # BUTTONS
         rows = []
 
         if WEBAPP_URL:
-
             rows.append([
                 InlineKeyboardButton(
                     "💎 OPEN XEN GRAM",
-                    web_app=WebAppInfo(url=WEBAPP_URL)
+                    web_app=WebAppInfo(url=WEBAPP_URL),
                 )
             ])
 
@@ -151,20 +141,19 @@ async def cmd_start(
                     url=os.environ.get(
                         "FORCE_JOIN_URL",
                         "https://t.me/TGCRYPTOUPDATEZ"
-                    )
+                    ),
                 ),
                 InlineKeyboardButton(
                     "🛟 Support",
                     url=os.environ.get(
                         "SUPPORT_URL",
                         "https://t.me/TGCRYPTOUPDATEZZ"
-                    )
-                )
+                    ),
+                ),
             ])
 
-        # SEND START IMAGE FIRST
+        # SEND START PICTURE ALONE
         if os.path.isfile(START_IMAGE_PATH):
-
             try:
                 with open(START_IMAGE_PATH, "rb") as photo:
                     await update.message.reply_photo(
@@ -182,7 +171,7 @@ async def cmd_start(
                 START_IMAGE_PATH
             )
 
-        # START MESSAGE
+        # SHORT START MESSAGE
         start_text = (
             f"💎 <b>XEN GRAM</b>\n"
             f"Complete tasks. Earn TON.\n\n"
@@ -197,43 +186,36 @@ async def cmd_start(
             reply_markup=(
                 InlineKeyboardMarkup(rows)
                 if rows else None
-            )
+            ),
         )
 
     except Exception:
         log.exception("start handler failed")
 
 
-# =========================================================
-# ADMIN COMMAND
-# =========================================================
+# ---------------------------------------------------------------------------
+# /ADMIN COMMAND
+# ---------------------------------------------------------------------------
 
 async def cmd_admin(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE
 ):
-
     tg_user = update.effective_user
 
     if not tg_user or not update.message:
         return
 
-    # ADMIN ID CHECK
     if tg_user.id not in ADMIN_IDS:
-
         await update.message.reply_text(
-            "⛔ You are not authorized to access the admin panel."
+            "You are not authorized to access the admin panel."
         )
-
         return
 
-    # CHECK MINI APP URL
     if not WEBAPP_URL:
-
         await update.message.reply_text(
             "The XEN GRAM Mini App URL is not configured."
         )
-
         return
 
     keyboard = InlineKeyboardMarkup([
@@ -251,20 +233,17 @@ async def cmd_admin(
     )
 
 
-# =========================================================
-# TELEGRAM NOTIFICATIONS
-# =========================================================
+# ---------------------------------------------------------------------------
+# BACKGROUND NOTIFICATIONS
+# ---------------------------------------------------------------------------
 
 async def job_notifications(bot):
-
     rows = db.unsent_telegram_notifications(15)
 
     sent = []
 
     for notification in rows:
-
         try:
-
             text = (
                 f"<b>{html.escape(notification['title'])}</b>\n"
                 f"{html.escape(notification['message'])}"
@@ -273,13 +252,12 @@ async def job_notifications(bot):
             await bot.send_message(
                 chat_id=notification["user_id"],
                 text=text,
-                parse_mode="HTML"
+                parse_mode="HTML",
             )
 
             sent.append(notification["id"])
 
         except Exception as exc:
-
             log.info(
                 "notification %s undeliverable: %s",
                 notification["id"],
@@ -293,19 +271,16 @@ async def job_notifications(bot):
     db.mark_telegram_sent(sent)
 
 
-# =========================================================
+# ---------------------------------------------------------------------------
 # MEMBERSHIP MONITORING
-# =========================================================
+# ---------------------------------------------------------------------------
 
 async def job_membership(bot):
-
     for monitor in db.due_monitors(50):
-
         try:
-
             chat_member = await bot.get_chat_member(
                 chat_id=monitor["chat_ref"],
-                user_id=monitor["user_id"]
+                user_id=monitor["user_id"],
             )
 
             still_joined = getattr(
@@ -319,62 +294,53 @@ async def job_membership(bot):
             )
 
         except Exception as exc:
-
             log.info(
                 "membership check failed for %s: %s",
                 monitor["id"],
                 exc
             )
-
             continue
 
         if still_joined:
-
             db.mark_monitor_passed(
                 monitor["id"]
             )
 
         else:
-
             result = db.mark_monitor_left(
                 monitor["id"]
             )
 
             if result:
-
                 log.info(
                     "membership violation: user=%s reversed=%s outstanding=%s",
                     result["user_id"],
                     result["reversed_nano"],
-                    result["outstanding_nano"]
+                    result["outstanding_nano"],
                 )
 
 
-# =========================================================
+# ---------------------------------------------------------------------------
 # TASK AND BONUS EXPIRY
-# =========================================================
+# ---------------------------------------------------------------------------
 
 async def job_expiry(bot):
-
     expired_tasks = db.expire_tasks()
-
     expired_bonuses = db.expire_bonus_codes()
 
     if expired_tasks or expired_bonuses:
-
         log.info(
             "expiry sweep: %s tasks, %s bonus codes deactivated",
             expired_tasks,
-            expired_bonuses
+            expired_bonuses,
         )
 
 
-# =========================================================
+# ---------------------------------------------------------------------------
 # WITHDRAWAL HOUSEKEEPING
-# =========================================================
+# ---------------------------------------------------------------------------
 
 async def job_housekeeping(bot):
-
     pending = db.q(
         "SELECT COUNT(*) c FROM withdrawals WHERE status='pending'",
         one=True
@@ -388,30 +354,21 @@ async def job_housekeeping(bot):
     log.info(
         "withdrawal housekeeping: %s pending, %s processing",
         pending["c"],
-        processing["c"]
+        processing["c"],
     )
 
 
-# =========================================================
-# BACKGROUND JOB SETTINGS
-# =========================================================
+# ---------------------------------------------------------------------------
+# BACKGROUND JOB CONFIGURATION
+# ---------------------------------------------------------------------------
 
 JOBS = (
-
     ("notifications", job_notifications, 15, 10),
-
     ("membership", job_membership, 300, 45),
-
     ("expiry", job_expiry, 600, 120),
-
     ("housekeeping", job_housekeeping, 900, 300),
-
 )
 
-
-# =========================================================
-# BACKGROUND JOB LOOP
-# =========================================================
 
 async def _job_loop(
     name,
@@ -420,21 +377,16 @@ async def _job_loop(
     first,
     bot
 ):
-
     await asyncio.sleep(first)
 
     while True:
-
         try:
-
             await function(bot)
 
         except asyncio.CancelledError:
-
             raise
 
         except Exception:
-
             log.exception(
                 "background job '%s' failed (will retry next cycle)",
                 name
@@ -443,14 +395,8 @@ async def _job_loop(
         await asyncio.sleep(interval)
 
 
-# =========================================================
-# START BACKGROUND JOBS
-# =========================================================
-
 async def post_init(application):
-
     for name, function, interval, first in JOBS:
-
         application.create_task(
             _job_loop(
                 name,
@@ -459,7 +405,7 @@ async def post_init(application):
                 first,
                 application.bot
             ),
-            name=f"xengram-job-{name}"
+            name=f"xengram-job-{name}",
         )
 
     log.info(
@@ -468,13 +414,11 @@ async def post_init(application):
     )
 
 
-# =========================================================
-# MAIN STARTUP
-# =========================================================
+# ---------------------------------------------------------------------------
+# STARTUP
+# ---------------------------------------------------------------------------
 
 def main():
-
-    # INITIALIZE DATABASE
     db.init_db()
 
     log.info(
@@ -482,16 +426,14 @@ def main():
         db.DB_PATH
     )
 
-    # START FLASK IN BACKGROUND
     flask_thread = threading.Thread(
         target=run_flask,
         name="flask",
-        daemon=True
+        daemon=True,
     )
 
     flask_thread.start()
 
-    # BUILD TELEGRAM BOT
     application = (
         Application.builder()
         .token(BOT_TOKEN)
@@ -499,7 +441,6 @@ def main():
         .build()
     )
 
-    # COMMAND HANDLERS
     application.add_handler(
         CommandHandler("start", cmd_start)
     )
@@ -510,19 +451,14 @@ def main():
 
     log.info(
         "XEN GRAM bot starting (webapp=%s)",
-        WEBAPP_URL or "NOT SET — Mini App button hidden"
+        WEBAPP_URL or "NOT SET — Mini App button hidden",
     )
 
-    # RUN BOT
     application.run_polling(
         drop_pending_updates=True,
         allowed_updates=Update.ALL_TYPES
     )
 
-
-# =========================================================
-# RUN
-# =========================================================
 
 if __name__ == "__main__":
     main()
